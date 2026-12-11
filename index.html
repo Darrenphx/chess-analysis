@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess Analysis Board — local Stockfish engine</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:#161512; color:#e8e6e1; font-family: system-ui, "Segoe UI", Arial, sans-serif; }
+  header { padding: 14px 20px 4px; text-align:center; }
+  header h1 { margin:0; font-size:24px; font-weight:700; }
+  header p { margin:4px 0 0; color:#a8a29e; font-size:13px; }
+  .layout { display:flex; gap:12px; align-items:stretch; justify-content:center; padding:14px 16px 20px; flex-wrap:wrap; }
+
+  /* Eval bar */
+  .evalwrap { display:flex; flex-direction:column; align-items:center; width:34px; }
+  .evalbar { position:relative; width:24px; flex:1; min-height:220px; background:#44403c; border-radius:5px; overflow:hidden; box-shadow: inset 0 0 0 1px #000; }
+  #evalWhite { position:absolute; left:0; right:0; bottom:0; height:50%; background:#f5f5f4; transition:height .35s ease; }
+  #evalText { margin-top:6px; font-size:12px; font-weight:700; color:#d6d3d1; text-align:center; min-height:16px; }
+
+  /* Board */
+  .boardwrap { position:relative; width:min(92vw, 620px); aspect-ratio:1/1; container-type:inline-size; }
+  #board { display:grid; grid-template-columns:repeat(8,1fr); grid-template-rows:repeat(8,1fr); width:100%; height:100%; border-radius:4px; overflow:hidden; box-shadow:0 6px 24px rgba(0,0,0,.5); }
+  .sq { position:relative; display:flex; align-items:center; justify-content:center; cursor:pointer; user-select:none; }
+  .sq.light { background:#eeeed2; }
+  .sq.dark  { background:#769656; }
+  .sq.last  { box-shadow: inset 0 0 0 100px rgba(255,213,79,.45); }
+  .sq.sel   { box-shadow: inset 0 0 0 100px rgba(255,170,0,.65); }
+  .sq.check { box-shadow: inset 0 0 0 100px rgba(220,38,38,.65); }
+  .pc { line-height:1; pointer-events:none; font-size:44px; font-size:9.2cqw; transform: translateY(-2%); }
+  .pc.w { color:#fafafa; text-shadow: 1px 0 0 #111, -1px 0 0 #111, 0 1px 0 #111, 0 -1px 0 #111, 1px 1px 0 #111, -1px -1px 0 #111, 1px -1px 0 #111, -1px 1px 0 #111, 0 2px 3px rgba(0,0,0,.45); }
+  .pc.b { color:#171717; text-shadow: 0 1px 0 rgba(255,255,255,.35), 0 2px 3px rgba(0,0,0,.4); }
+  .dot { position:absolute; width:27%; height:27%; border-radius:50%; background:rgba(20,85,30,.35); pointer-events:none; }
+  .ring { position:absolute; width:82%; height:82%; border-radius:50%; border:5px solid rgba(20,85,30,.45); pointer-events:none; }
+  .coord { position:absolute; font-size:11px; font-size:1.9cqw; font-weight:700; pointer-events:none; }
+  .coord.rank { top:2px; left:3px; }
+  .coord.file { bottom:2px; right:4px; }
+  .sq.light .coord { color:#769656; }
+  .sq.dark .coord { color:#eeeed2; }
+  #arrows { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:5; }
+
+  /* Side panel */
+  .panel { width:340px; max-width:94vw; display:flex; flex-direction:column; gap:10px; }
+  .card { background:#292524; border:1px solid #44403c; border-radius:8px; padding:10px 12px; }
+  #status { font-size:16px; font-weight:700; }
+  #engineStatus { font-size:12px; color:#a8a29e; margin-top:2px; }
+  .btnrow { display:flex; flex-wrap:wrap; gap:6px; }
+  button { background:#44403c; color:#f5f5f4; border:0; border-radius:6px; padding:7px 11px; font-size:13px; cursor:pointer; font-weight:600; }
+  button:hover { background:#57534e; }
+  button.primary { background:#3f7a34; }
+  button.primary:hover { background:#4c8f3f; }
+  select, textarea, input[type=text] { background:#1c1917; color:#e7e5e4; border:1px solid #57534e; border-radius:6px; padding:6px 8px; font-size:13px; }
+  textarea { width:100%; resize:vertical; font-family: ui-monospace, Consolas, monospace; font-size:11px; }
+  .lines { display:flex; flex-direction:column; gap:6px; }
+  .line { display:flex; gap:8px; align-items:baseline; font-size:13px; }
+  .line .ev { font-weight:800; min-width:56px; text-align:center; border-radius:4px; padding:2px 4px; background:#44403c; color:#f5f5f4; font-size:12px; }
+  .line .ev.good { background:#e7e5e4; color:#1c1917; }
+  .line .pv { font-family: ui-monospace, Consolas, monospace; color:#d6d3d1; word-break:break-word; }
+  .moves { max-height:190px; overflow-y:auto; font-size:13px; line-height:1.5; }
+  .mvbtn { background:transparent; color:#d6d3d1; padding:1px 5px; border-radius:4px; font-weight:500; font-family: ui-monospace, Consolas, monospace; }
+  .mvbtn:hover { background:#44403c; }
+  .mvbtn.active { background:#3f7a34; color:#fff; }
+  .lbl { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:#a8a29e; margin-bottom:4px; font-weight:700; }
+  footer { text-align:center; color:#78716c; font-size:12px; padding:0 16px 18px; }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .grow { flex:1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>♞ Chess Analysis Board</h1>
+  <p>Local Stockfish engine · eval bar · best-move arrows · FEN import. Great for study &amp; post-game analysis — please don't use it during live rated games on other sites.</p>
+</header>
+
+<div class="layout">
+  <div class="evalwrap">
+    <div class="evalbar" title="Evaluation (White perspective)"><div id="evalWhite"></div></div>
+    <div id="evalText">0.0</div>
+  </div>
+
+  <div class="boardwrap">
+    <div id="board"></div>
+    <svg id="arrows" viewBox="0 0 800 800" preserveAspectRatio="none"></svg>
+  </div>
+
+  <div class="panel">
+    <div class="card">
+      <div id="status">White to move</div>
+      <div id="engineStatus">Engine: loading…</div>
+    </div>
+
+    <div class="card">
+      <div class="lbl">Engine lines (top 3)</div>
+      <div class="lines" id="lines"><div class="line"><span class="pv">Starting engine…</span></div></div>
+      <div class="row" style="margin-top:8px">
+        <label style="font-size:12px;color:#a8a29e">Depth
+          <select id="depthSel">
+            <option value="10">10</option>
+            <option value="14">14</option>
+            <option value="18" selected>18</option>
+            <option value="22">22</option>
+            <option value="26">26</option>
+          </select>
+        </label>
+        <label style="font-size:12px;color:#a8a29e"><input type="checkbox" id="arrowsChk" checked> Arrows</label>
+        <span class="grow"></span>
+        <button id="btnBest" class="primary">▶ Play best move</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="btnrow">
+        <button id="btnNew">New game</button>
+        <button id="btnFlip">Flip board</button>
+        <button id="btnUndo">Undo</button>
+        <button id="btnPrev">‹ Prev</button>
+        <button id="btnNext">Next ›</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="lbl">Moves</div>
+      <div class="moves" id="moves"></div>
+    </div>
+
+    <div class="card">
+      <div class="lbl">Position (FEN)</div>
+      <textarea id="fenInput" rows="2" spellcheck="false"></textarea>
+      <div class="btnrow" style="margin-top:6px">
+        <button id="btnFen" class="primary">Load FEN</button>
+        <button id="btnCopyFen">Copy FEN</button>
+        <button id="btnCopyPgn">Copy PGN</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer>Click a piece, then a highlighted square to move. Pawns auto-promote to queen. ←/→ arrow keys step through the game. Engine runs 100% locally in your browser (no downloads per move).</footer>
+
+<script src="chess.min.js"></script>
+<script>
+(function(){
+  "use strict";
+  var GLYPH = { k:"\u265A", q:"\u265B", r:"\u265C", b:"\u265D", n:"\u265E", p:"\u265F" };
+  var START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+  var FILES = "abcdefgh";
+
+  var game = new Chess();
+  var baseFen = START_FEN;
+  var hist = [];            // {from,to,promotion,san}
+  var viewPly = 0;          // how many hist moves are applied in `game`
+  var orientation = "w";    // board orientation
+  var selected = null;      // selected square name or null
+
+  var boardEl = document.getElementById("board");
+  var arrowsEl = document.getElementById("arrows");
+  var statusEl = document.getElementById("status");
+  var engineStatusEl = document.getElementById("engineStatus");
+  var linesEl = document.getElementById("lines");
+  var movesEl = document.getElementById("moves");
+  var evalWhiteEl = document.getElementById("evalWhite");
+  var evalTextEl = document.getElementById("evalText");
+  var depthSel = document.getElementById("depthSel");
+
+  /* ---------- position helpers ---------- */
+  function syncToView(){
+    game = new Chess();
+    game.load(baseFen);
+    for (var i=0;i<viewPly;i++){
+      game.move({ from:hist[i].from, to:hist[i].to, promotion: hist[i].promotion || "q" });
+    }
+  }
+  function pieceAt(sq){
+    var row = 8 - parseInt(sq[1],10);
+    var col = sq.charCodeAt(0) - 97;
+    return game.board()[row][col]; // null or {type,color}
+  }
+  function kingSquare(color){
+    var b = game.board();
+    for (var r=0;r<8;r++) for (var c=0;c<8;c++){
+      var p=b[r][c];
+      if (p && p.type==="k" && p.color===color) return FILES[c] + (8-r);
+    }
+    return null;
+  }
+  function legalMovesFrom(sq){
+    return game.moves({ verbose:true }).filter(function(m){ return m.from===sq; });
+  }
+
+  /* ---------- rendering ---------- */
+  function render(){
+    var b = game.board();
+    var last = viewPly>0 ? hist[viewPly-1] : null;
+    var checkSq = game.in_check() ? kingSquare(game.turn()) : null;
+    var targets = selected ? legalMovesFrom(selected) : [];
+    var targetSet = {};
+    targets.forEach(function(m){ targetSet[m.to]=m; });
+
+    var ranks = orientation==="w" ? [8,7,6,5,4,3,2,1] : [1,2,3,4,5,6,7,8];
+    var files = orientation==="w" ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
+    var html = "";
+    for (var ri=0; ri<8; ri++){
+      for (var fi=0; fi<8; fi++){
+        var rank = ranks[ri], fileIdx = files[fi];
+        var sq = FILES[fileIdx] + rank;
+        var isLight = ((fileIdx + rank) % 2) === 0;
+        var cls = "sq " + (isLight ? "light" : "dark");
+        if (last && (last.from===sq || last.to===sq)) cls += " last";
+        if (selected===sq) cls += " sel";
+        if (checkSq===sq) cls += " check";
+        var piece = b[8-rank][fileIdx];
+        var inner = "";
+        if (fi===0) inner += '<span class="coord rank">' + rank + "</span>";
+        if (ri===7) inner += '<span class="coord file">' + FILES[fileIdx] + "</span>";
+        if (piece) inner += '<span class="pc ' + piece.color + '">' + GLYPH[piece.type] + "</span>";
+        var tm = targetSet[sq];
+        if (tm) inner += tm.captured ? '<span class="ring"></span>' : '<span class="dot"></span>';
+        html += '<div class="' + cls + '" data-sq="' + sq + '">' + inner + "</div>";
+      }
+    }
+    boardEl.innerHTML = html;
+    evalWhiteEl.style.bottom = orientation==="w" ? "0" : "auto";
+    evalWhiteEl.style.top = orientation==="w" ? "auto" : "0";
+  }
+
+  function renderMoves(){
+    if (!hist.length){ movesEl.innerHTML = '<span style="color:#78716c">No moves yet</span>'; return; }
+    var html = "";
+    for (var i=0;i<hist.length;i++){
+      if (i%2===0) html += '<span style="color:#78716c">' + (i/2+1) + '.</span> ';
+      var active = (i === viewPly-1) ? " active" : "";
+      html += '<button class="mvbtn' + active + '" data-ply="' + (i+1) + '">' + hist[i].san + "</button> ";
+    }
+    movesEl.innerHTML = html;
+  }
+
+  function updateStatus(){
+    var t;
+    if (game.in_checkmate()){
+      t = "Checkmate — " + (game.turn()==="w" ? "Black" : "White") + " wins";
+    } else if (game.in_stalemate()){
+      t = "Stalemate — draw";
+    } else if (game.in_draw()){
+      t = "Draw";
+    } else {
+      t = (game.turn()==="w" ? "White" : "Black") + " to move" + (game.in_check() ? " — check!" : "");
+    }
+    statusEl.textContent = t;
+    document.getElementById("fenInput").value = game.fen();
+  }
+
+  /* ---------- arrows ---------- */
+  function sqCenter(sq){
+    var f = sq.charCodeAt(0)-97, r = parseInt(sq[1],10);
+    var x = orientation==="w" ? f : 7-f;
+    var y = orientation==="w" ? 8-r : r-1;
+    return { x: x*100+50, y: y*100+50 };
+  }
+  var ARROW_COLORS = ["#2f9e44", "#e8a317", "#d64541"];
+  function drawArrows(linesArr){
+    if (!document.getElementById("arrowsChk").checked || !linesArr.length){ arrowsEl.innerHTML=""; return; }
+    var defs = '<defs>';
+    var body = "";
+    for (var i=0;i<linesArr.length && i<3;i++){
+      var pv = linesArr[i].pv;
+      if (!pv || !pv.length) continue;
+      var uci = pv[0];
+      var a = sqCenter(uci.slice(0,2)), c = sqCenter(uci.slice(2,4));
+      var col = ARROW_COLORS[i];
+      defs += '<marker id="ah'+i+'" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3" markerHeight="3" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="'+col+'"/></marker>';
+      var dx=c.x-a.x, dy=c.y-a.y, len=Math.sqrt(dx*dx+dy*dy) || 1;
+      var ex=c.x-dx/len*22, ey=c.y-dy/len*22;
+      body += '<line x1="'+a.x+'" y1="'+a.y+'" x2="'+ex+'" y2="'+ey+'" stroke="'+col+'" stroke-width="13" stroke-opacity="'+(i===0?0.85:0.55)+'" stroke-linecap="round" marker-end="url(#ah'+i+')"/>';
+    }
+    arrowsEl.innerHTML = defs + "</defs>" + body;
+  }
+
+  /* ---------- eval bar ---------- */
+  function cpToWhitePct(cpWhite){
+    var pct = 50 + 50 * (2/(1+Math.exp(-0.00368208*cpWhite)) - 1);
+    return Math.max(1.5, Math.min(98.5, pct));
+  }
+  function setEval(pct, text){
+    evalWhiteEl.style.height = pct + "%";
+    evalTextEl.textContent = text;
+  }
+  function setEvalFromScore(scoreType, scoreVal){
+    // score is from side-to-move perspective; convert to White perspective
+    var whiteSign = game.turn()==="w" ? 1 : -1;
+    if (scoreType==="mate"){
+      var wm = scoreVal * whiteSign; // >0 white mates, <0 black mates
+      setEval(wm>0 ? 100 : 0, (wm>0?"+M":"-M") + Math.abs(scoreVal));
+      return wm;
+    }
+    var cpWhite = scoreVal * whiteSign;
+    setEval(cpToWhitePct(cpWhite), (cpWhite>=0?"+":"") + (cpWhite/100).toFixed(1));
+    return cpWhite;
+  }
+
+  /* ---------- moves ---------- */
+  function makeMove(from, to){
+    if (viewPly < hist.length) hist.length = viewPly; // truncate future when branching
+    var mv = game.move({ from:from, to:to, promotion:"q" });
+    if (!mv) return false;
+    hist.push({ from:mv.from, to:mv.to, promotion: mv.promotion || undefined, san: mv.san });
+    viewPly = hist.length;
+    selected = null;
+    refresh();
+    return true;
+  }
+  function setView(ply){
+    viewPly = Math.max(0, Math.min(hist.length, ply));
+    selected = null;
+    syncToView();
+    refresh();
+  }
+  function refresh(){
+    render();
+    renderMoves();
+    updateStatus();
+    clearLines();
+    if (game.game_over()){
+      if (game.in_checkmate()) setEval(game.turn()==="w" ? 0 : 100, game.turn()==="w" ? "-M0" : "+M0");
+      else setEval(50, "0.0");
+      linesEl.innerHTML = '<div class="line"><span class="pv">Game over — ' + statusEl.textContent + "</span></div>";
+      drawArrows([]);
+      engineStatusEl.textContent = "Engine: idle (game over)";
+    } else {
+      queueAnalyze();
+    }
+  }
+
+  /* ---------- board input ---------- */
+  boardEl.addEventListener("click", function(e){
+    var el = e.target.closest(".sq");
+    if (!el) return;
+    var sq = el.getAttribute("data-sq");
+    if (selected){
+      if (sq === selected){ selected = null; render(); return; }
+      var mv = legalMovesFrom(selected).filter(function(m){ return m.to===sq; })[0];
+      if (mv){ makeMove(selected, sq); return; }
+    }
+    var p = pieceAt(sq);
+    selected = (p && p.color===game.turn() && !game.game_over()) ? sq : null;
+    render();
+  });
+
+  movesEl.addEventListener("click", function(e){
+    var btn = e.target.closest(".mvbtn");
+    if (btn) setView(parseInt(btn.getAttribute("data-ply"),10));
+  });
+
+  document.addEventListener("keydown", function(e){
+    if (e.target.tagName==="TEXTAREA" || e.target.tagName==="INPUT") return;
+    if (e.key==="ArrowLeft") setView(viewPly-1);
+    else if (e.key==="ArrowRight") setView(viewPly+1);
+  });
+
+  /* ---------- controls ---------- */
+  document.getElementById("btnNew").addEventListener("click", function(){
+    baseFen = START_FEN; hist = []; viewPly = 0; selected = null;
+    syncToView(); refresh();
+  });
+  document.getElementById("btnFlip").addEventListener("click", function(){
+    orientation = orientation==="w" ? "b" : "w";
+    render(); drawArrows(currentLineArray());
+  });
+  document.getElementById("btnUndo").addEventListener("click", function(){
+    if (hist.length){ hist.pop(); viewPly = hist.length; selected=null; syncToView(); refresh(); }
+  });
+  document.getElementById("btnPrev").addEventListener("click", function(){ setView(viewPly-1); });
+  document.getElementById("btnNext").addEventListener("click", function(){ setView(viewPly+1); });
+  document.getElementById("btnBest").addEventListener("click", function(){
+    if (bestUci) makeMove(bestUci.slice(0,2), bestUci.slice(2,4));
+  });
+  document.getElementById("arrowsChk").addEventListener("change", function(){ drawArrows(currentLineArray()); });
+  depthSel.addEventListener("change", function(){ if (!game.game_over()) analyze(); });
+
+  document.getElementById("btnFen").addEventListener("click", function(){
+    var fen = document.getElementById("fenInput").value.trim();
+    try { var t = new Chess(fen); }
+    catch(err){ alert("Invalid FEN:\n" + fen); return; }
+    baseFen = t.fen(); hist = []; viewPly = 0; selected = null;
+    syncToView(); refresh();
+  });
+
+  function copyText(text, btn){
+    function done(){ var old=btn.textContent; btn.textContent="Copied ✓"; setTimeout(function(){ btn.textContent=old; },1200); }
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(done, function(){ fallback(); });
+    } else fallback();
+    function fallback(){
+      var ta=document.createElement("textarea"); ta.value=text; document.body.appendChild(ta);
+      ta.select(); try{ document.execCommand("copy"); }catch(e){} document.body.removeChild(ta); done();
+    }
+  }
+  document.getElementById("btnCopyFen").addEventListener("click", function(){ copyText(game.fen(), this); });
+  document.getElementById("btnCopyPgn").addEventListener("click", function(){
+    var t = new Chess(); t.load(baseFen);
+    hist.forEach(function(h){ t.move({ from:h.from, to:h.to, promotion:h.promotion || "q" }); });
+    copyText(t.pgn(), this);
+  });
+
+  /* ---------- engine (Stockfish via Web Worker) ---------- */
+  var worker = null, engineReady = false, analyzing = false;
+  var curLines = {};       // multipv -> {depth, scoreType, scoreVal, pv:[uci]}
+  var bestUci = null;
+  var analyzeTimer = null;
+  var analyzedFen = null;
+
+  function currentLineArray(){
+    return [1,2,3].map(function(i){ return curLines[i]; }).filter(Boolean)
+      .map(function(l){ return { pv:l.pv, scoreType:l.scoreType, scoreVal:l.scoreVal }; });
+  }
+  function clearLines(){ curLines = {}; bestUci = null; drawArrows([]); }
+
+  function initEngine(){
+    try {
+      worker = new Worker("engine/stockfish.js");
+    } catch(e){
+      engineStatusEl.textContent = "Engine: failed to start (worker blocked?) — serve over http://localhost, not file://";
+      return;
+    }
+    worker.onmessage = function(ev){ onEngineLine(String(ev.data)); };
+    worker.onerror = function(){
+      engineStatusEl.textContent = "Engine error — is engine/stockfish.js present? Serve via http://localhost";
+    };
+    worker.postMessage("uci");
+  }
+  function onEngineLine(line){
+    if (line.indexOf("uciok") !== -1){
+      engineReady = true;
+      worker.postMessage("setoption name MultiPV value 3");
+      engineStatusEl.textContent = "Engine: ready";
+      analyze();
+      return;
+    }
+    if (line.indexOf("bestmove") === 0){
+      analyzing = false;
+      engineStatusEl.textContent = "Engine: ready";
+      return;
+    }
+    if (!analyzing) return;
+    if (line.indexOf("lowerbound")!==-1 || line.indexOf("upperbound")!==-1) return;
+    var m = line.match(/^info depth (\d+) .*?multipv (\d+) .*?score (cp|mate) (-?\d+).*? pv ((?:[a-h][1-8][a-h][1-8][qrbn]?)(?: [a-h][1-8][a-h][1-8][qrbn]?)*)/);
+    if (!m) return;
+    var depth = parseInt(m[1],10), mpv = parseInt(m[2],10);
+    var prev = curLines[mpv];
+    if (prev && prev.depth > depth) return; // stale line from previous search
+    curLines[mpv] = { depth:depth, scoreType:m[3], scoreVal:parseInt(m[4],10), pv:m[5].split(" ") };
+    renderLines();
+  }
+  function pvToSan(uciMoves, fen){
+    var t = new Chess(); t.load(fen);
+    var out = [];
+    for (var i=0;i<uciMoves.length && i<10;i++){
+      var u = uciMoves[i];
+      var mv = t.move({ from:u.slice(0,2), to:u.slice(2,4), promotion: u[4] || undefined });
+      if (!mv) break;
+      out.push(mv.san);
+    }
+    return out.join(" ");
+  }
+  function renderLines(){
+    var arr = [1,2,3].map(function(i){ return curLines[i]; }).filter(Boolean);
+    if (!arr.length) return;
+    if (curLines[1] && curLines[1].pv.length) bestUci = curLines[1].pv[0];
+    var fen = analyzedFen || game.fen();
+    var html = "";
+    arr.forEach(function(l, idx){
+      var txt;
+      if (l.scoreType==="mate"){
+        var wm = l.scoreVal * (game.turn()==="w" ? 1 : -1);
+        txt = (wm>0?"+M":"-M") + Math.abs(l.scoreVal);
+      } else {
+        var cpw = l.scoreVal * (game.turn()==="w" ? 1 : -1);
+        txt = (cpw>=0?"+":"") + (cpw/100).toFixed(1);
+      }
+      var good = (l.scoreType==="mate" && l.scoreVal>0) || (l.scoreType==="cp" && l.scoreVal>0);
+      html += '<div class="line"><span class="ev' + (good?" good":"") + '">' + txt + '</span><span class="pv">' + pvToSan(l.pv, fen) + "</span></div>";
+    });
+    linesEl.innerHTML = html;
+    if (curLines[1]) setEvalFromScore(curLines[1].scoreType, curLines[1].scoreVal);
+    drawArrows(currentLineArray());
+  }
+  function analyze(){
+    if (!engineReady || !worker) return;
+    if (game.game_over()) return;
+    worker.postMessage("stop");
+    analyzedFen = game.fen();
+    worker.postMessage("position fen " + analyzedFen);
+    worker.postMessage("go depth " + depthSel.value);
+    analyzing = true;
+    engineStatusEl.textContent = "Engine: thinking (depth " + depthSel.value + ")…";
+  }
+  function queueAnalyze(){
+    if (analyzeTimer) clearTimeout(analyzeTimer);
+    analyzeTimer = setTimeout(function(){
+      if (analyzing && worker) worker.postMessage("stop");
+      analyzing = false;
+      linesEl.innerHTML = '<div class="line"><span class="pv">Analyzing…</span></div>';
+      analyze();
+    }, 120);
+  }
+
+  /* ---------- init ---------- */
+  syncToView();
+  render(); renderMoves(); updateStatus();
+  setEval(50, "0.0");
+  initEngine();
+})();
+</script>
+</body>
+</html>
